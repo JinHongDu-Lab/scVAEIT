@@ -1,13 +1,6 @@
-# import Python package (call after setting up python environment with reticulate)
-# Use 'reticulate' to access Python environment
+# Set RETICULATE_PYTHON before starting R if you need to select an interpreter.
 library(reticulate)
-use_condaenv(condaenv = "tf")
-# If the package is installed via PyPI in the Python environment,
-# simply import it:
 scVAEIT <- import("scVAEIT")
-# Otherwise, need to downloaded Github repo, set a proper path to import the module.
-# setwd('..')
-# scVAEIT <- import("scVAEIT")
 
 
 ##################################################################

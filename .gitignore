@@ -132,3 +132,8 @@ dmypy.json
 
 update.txt
 example/dogma_cite_asap.h5
+/docs/source/tutorial/python/dogma_cite_asap.h5
+
+# Local agent guidance and plans
+/AGENTS.md
+/plan/
