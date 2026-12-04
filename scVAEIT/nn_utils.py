@@ -145,6 +145,7 @@ class OutputBlock(tf.keras.layers.Layer):
         self.dim_outputs = tf.constant([d for i,d in enumerate(dim_outputs)], dtype=tf.int32)
         self.dist_outputs = dist_outputs
         self.dim_latents = tf.constant(dim_latents, dtype=tf.int32)
+        self.use_skip = [dim > 0 for dim in dim_latents]
         if names is None:
             names = ['Block_{}'.format(i) for i in range(len(dim_latents))]
         self.names = names        
@@ -175,7 +176,7 @@ class OutputBlock(tf.keras.layers.Layer):
         self.mean_vals = tf.split(tf.expand_dims(tf.expand_dims(mean_vals, 0), 0), self.dim_outputs, axis=-1)
 
         self.zi_prob = [
-            (lambda k,d: Lambda(lambda x,training: tf.ones((512,1,tf.constant(d)), dtype=tf.float32)/2., output_shape=(1,tf.constant(d)), name="lambda_{}".format(names[k])))(i,d)
+            (lambda k,d: Lambda(lambda x,training: tf.fill((tf.shape(x)[0], tf.shape(x)[1], d), 0.5), name="lambda_{}".format(names[k])))(i,d)
             # Dense(d, use_bias=use_bias, activation = tf.nn.sigmoid, name="zi_prob_{}".format(names[i])) 
             if self.dist_outputs[i].startswith('ZI') else 
             (lambda k,d: Lambda(lambda x,training: tf.zeros((1,1,tf.constant(d)), dtype=tf.float32), output_shape=(1,tf.constant(d)), name="lambda_{}".format(names[k])))(i,d)
@@ -185,6 +186,12 @@ class OutputBlock(tf.keras.layers.Layer):
         self.dists = [get_dist(dist) for dist in self.dist_outputs]
 
         self.concat = tf.keras.layers.Concatenate()
+
+    def _project(self, z, skip, i, training):
+        projected = self.linear_layers[i](z, training=training)
+        if self.use_skip[i]:
+            projected = projected + skip
+        return self.bn[i](projected, training=training)
         
         
     @tf.function(reduce_retracing=True)
@@ -211,12 +218,10 @@ class OutputBlock(tf.keras.layers.Layer):
         L = tf.shape(z)[1]
         batches = tf.tile(tf.expand_dims(batches, 1), (1, L, 1))
 
-        probs = self.concat([
+        probs = tf.stack([
             self.dists[i](
                 self.out_act[i](
-                    self.output_layers[i](self.bn[i](
-                        self.linear_layers[i](z,training=training) + x_emded_list[i], 
-                        training=training), training=training)
+                    self.output_layers[i](self._project(z, x_emded_list[i], i, training), training=training)
                 ),
                 tfp.math.clip_by_value_preserve_gradient(
                     self.disp[i](batches, training=training), 0., self.max_disp),
@@ -224,7 +229,7 @@ class OutputBlock(tf.keras.layers.Layer):
                 self.zi_prob[i](batches, training=training),
                 self.mean_vals[i], self.min_vals[i], self.max_vals[i]
             ).log_prob(x_list[i]) for i in range(len(self.dim_latents))
-        ])
+        ], axis=-1)
 
         return probs
 
@@ -240,9 +245,7 @@ class OutputBlock(tf.keras.layers.Layer):
         x_hat = self.concat([
             self.dists[i](
                 self.out_act[i](
-                    self.output_layers[i](self.bn[i](
-                        self.linear_layers[i](z, training=training) + x_emded_list[i], 
-                        training=training), training=training)
+                    self.output_layers[i](self._project(z, x_emded_list[i], i, training), training=training)
                 ),
                 tfp.math.clip_by_value_preserve_gradient(
                     self.disp[i](batches, training=training), 0., self.max_disp),

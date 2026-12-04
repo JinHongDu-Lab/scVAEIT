@@ -1,13 +1,9 @@
 import os
 import warnings
-from typing import Optional, Union
+from typing import Optional
 from types import SimpleNamespace
 
-import tensorflow as tf
-
-import scVAEIT.model as model 
-import scVAEIT.train as train
-from scVAEIT.utils import check_arr_type
+from scVAEIT._common import check_arr_type, resolve_backend
 
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.preprocessing import OrdinalEncoder
@@ -25,8 +21,8 @@ class VAEIT():
     """
     Variational Inference for integration and transfer learning.
     """
-    def __init__(self, config: SimpleNamespace, data, masks, id_dataset=None, batches_cate=None, batches_cont=None, conditions=None
-        ):
+    def __init__(self, config: SimpleNamespace, data, masks, id_dataset=None, batches_cate=None,
+                 batches_cont=None, conditions=None, *, backend=None, device=None):
         '''
         Initialize the VAEIT model with the provided configuration and data.
 
@@ -47,6 +43,11 @@ class VAEIT():
             Continuous batch information for each cell.
         conditions : np.array, optional
             Conditions for each cell, used for calculating MMD loss if `config.gamma` is not 0.
+        backend : {'tensorflow', 'torch'}, optional
+            Execution backend. By default, use ``SCVAEIT_BACKEND`` if set, then
+            prefer TensorFlow when installed.
+        device : str, optional
+            PyTorch device. Defaults to CUDA when available and CPU otherwise.
 
         Returns
         -------
@@ -58,7 +59,19 @@ class VAEIT():
             'diffmap': 'X_diffmap', 'draw_graph': 'X_draw_graph_fa'
         }
         
-        self.data = tf.convert_to_tensor(data, dtype=tf.keras.backend.floatx())
+        self.backend = resolve_backend(backend)
+        self.device = device
+        if self.backend == 'torch':
+            from scVAEIT import _torch_backend
+            self._torch = _torch_backend
+        else:
+            if device is not None:
+                raise ValueError('Use tf.device() to select a TensorFlow device.')
+            import tensorflow as tf
+            self._tf = tf
+        data = np.asarray(data)
+        self.data = self._tensor(data)
+        config = vars(config).copy() if isinstance(config, SimpleNamespace) else dict(config)
         
         # Process configuration
         if 'dim_input_arr' not in config or config['dim_input_arr'] is None:
@@ -83,6 +96,13 @@ class VAEIT():
         self.reset()
         
         print(self.config, self.masks.shape, self.data.shape, self.batches.shape, flush=True)
+
+    def _tensor(self, values, indices=False):
+        if self.backend == 'torch':
+            torch = self._torch.torch
+            return torch.tensor(np.asarray(values), dtype=torch.long if indices else torch.float32)
+        tf = self._tf
+        return tf.convert_to_tensor(values, dtype=tf.int32 if indices else tf.keras.backend.floatx())
 
 
     
@@ -147,7 +167,7 @@ class VAEIT():
             batches_cont = np.nan_to_num(batches_cont).astype(np.float32)
             batches = np.c_[batches, batches_cont]
         
-        return tf.convert_to_tensor(batches, dtype=tf.keras.backend.floatx())
+        return self._tensor(batches)
 
     def _process_conditions(self, conditions):
         """Process conditions for MMD loss calculation."""
@@ -160,11 +180,12 @@ class VAEIT():
             self.config.gamma = 0.
             conditions = np.zeros((self.data.shape[0], 1), dtype=np.int32)
 
-        return tf.cast(conditions, tf.int32)
+        return self._tensor(np.asarray(conditions, dtype=np.int32), indices=True)
 
 
     def _process_masks(self, masks, id_dataset):
         """Process mask information and determine if using full masks."""
+        masks = np.asarray(masks)
         # Print missingness info: overall, per row, and per column
         missing_overall = np.mean(masks==-1)
         missing_per_row = np.mean(masks==-1, axis=1)
@@ -179,21 +200,20 @@ class VAEIT():
                 "Please check if the mask is correct. If you intended to supply a mask, ensure missing values are marked as -1."
             )
 
-        masks_tensor = tf.convert_to_tensor(masks, dtype=tf.keras.backend.floatx())
+        masks_tensor = self._tensor(masks)
 
         if masks_tensor.shape == self.data.shape:
             return masks_tensor, masks_tensor, True
         else:
-            id_tensor = tf.convert_to_tensor(id_dataset, dtype=tf.int32)
+            id_tensor = self._tensor(np.asarray(id_dataset, dtype=np.int32), indices=True)
             return masks_tensor, id_tensor, False
         
 
     def _compute_stats(self, data, n_block):
         """Compute mean, min, and max values for Gaussian blocks."""
+        masks = self.masks.numpy()
         if not self.full_masks:
-            masks = tf.gather(self.masks, self.id_dataset, axis=0).numpy()
-        else:
-            masks = self.masks.numpy()
+            masks = masks[self.id_dataset.numpy()]
         masked_data = np.ma.array(data, mask=(masks == -1))
         
         if self.config.mean_vals is None:
@@ -261,12 +281,16 @@ class VAEIT():
             feature_start += block_size
     
         # Convert to tensors
-        self.config.mean_vals = tf.convert_to_tensor(mean_vals, dtype=tf.keras.backend.floatx())
-        self.config.max_vals = tf.convert_to_tensor(max_vals, dtype=tf.keras.backend.floatx())
-        self.config.min_vals = tf.convert_to_tensor(min_vals, dtype=tf.keras.backend.floatx())
+        self.config.mean_vals = self._tensor(mean_vals)
+        self.config.max_vals = self._tensor(max_vals)
+        self.config.min_vals = self._tensor(min_vals)
 
 
     def reset(self):
+        if self.backend == 'torch':
+            self.vae = self._torch.create_model(self.config, self.masks, self.batches.shape[1], self.device)
+            return
+        from scVAEIT import model, train
         train.clear_session()
         if hasattr(self, 'vae'):
             del self.vae
@@ -340,7 +364,12 @@ class VAEIT():
         if batch_size_inference is None:
             batch_size_inference = batch_size
             
-        def make_tf_dataset(index, batch_size, repeat=1, shuffle=False, drop_remainder=False):
+        def make_dataset(index, batch_size, repeat=1, shuffle=False, drop_remainder=False):
+            if self.backend == 'torch':
+                tensors = (self.data, self.batches, self.id_dataset, self.conditions)
+                return self._torch.Dataset(tensors, index, batch_size, repeat, shuffle,
+                                           drop_remainder, mask_table=self.masks)
+            tf = self._tf
             id_tensor = tf.convert_to_tensor(index, dtype=tf.int32)
             ds = tf.data.Dataset.from_tensor_slices((
                 tf.gather(self.data, id_tensor),
@@ -365,23 +394,31 @@ class VAEIT():
                 random_state=random_state
             )
             
-            self.dataset_train = make_tf_dataset(id_train, batch_size, repeat=num_repeat, shuffle=True, drop_remainder=True)
-            self.dataset_valid = make_tf_dataset(id_valid, batch_size_inference, repeat=1, shuffle=False)
+            self.dataset_train = make_dataset(id_train, batch_size, repeat=num_repeat, shuffle=True, drop_remainder=True)
+            self.dataset_valid = make_dataset(id_valid, batch_size_inference, repeat=1, shuffle=False)
         else:
             id_train = np.arange(self.data.shape[0])
-            self.dataset_train = make_tf_dataset(id_train, batch_size, repeat=num_repeat, shuffle=True, drop_remainder=True)
+            self.dataset_train = make_dataset(id_train, batch_size, repeat=num_repeat, shuffle=True, drop_remainder=True)
             self.dataset_valid = None
             
         if num_step_per_epoch is None:
             num_step_per_epoch = (len(id_train) * num_repeat) // batch_size
 
-        if checkpoint_dir is not None:
-            if init_epoch==1 and delete_existing and tf.io.gfile.exists(checkpoint_dir):
-                print("Deleting old log directory at {}".format(checkpoint_dir))
-                tf.io.gfile.rmtree(checkpoint_dir)
-            tf.io.gfile.makedirs(checkpoint_dir)
+        delete_existing = init_epoch == 1 and delete_existing
+        if self.backend == 'torch':
+            train_backend = self._torch.train
+            if checkpoint_dir is not None:
+                self._torch.prepare_checkpoint_dir(checkpoint_dir, delete_existing)
+        else:
+            from scVAEIT.train import train as train_backend
+            if checkpoint_dir is not None:
+                gfile = self._tf.io.gfile
+                if delete_existing and gfile.exists(checkpoint_dir):
+                    print("Deleting old log directory at {}".format(checkpoint_dir))
+                    gfile.rmtree(checkpoint_dir)
+                gfile.makedirs(checkpoint_dir)
         
-        self.vae, hist = train.train(
+        self.vae, hist = train_backend(
             self.dataset_train,
             self.dataset_valid,
             self.vae,
@@ -412,6 +449,10 @@ class VAEIT():
             Path to the directory where the model weights will be saved.
         """
 
+        if self.backend == 'torch':
+            self._torch.save_model(self.vae, path_to_model)
+            return
+        tf = self._tf
         checkpoint = tf.train.Checkpoint(net=self.vae)
         manager = tf.train.CheckpointManager(
             checkpoint, path_to_model, max_to_keep=None
@@ -430,6 +471,10 @@ class VAEIT():
             Path to the directory or specific checkpoint file containing the model weights.
             If a directory is provided, the latest checkpoint will be loaded.
         """
+        if self.backend == 'torch':
+            self._torch.load_model(self.vae, path_to_model)
+            return
+        tf = self._tf
         checkpoint = tf.train.Checkpoint(net=self.vae)
 
         if os.path.isdir(path_to_model):
@@ -444,20 +489,38 @@ class VAEIT():
         checkpoint.restore(ckpt_path)
         print(f"Loaded checkpoint: {ckpt_path}", flush=True)
 
+    def load_tensorflow_checkpoint(self, path_to_model):
+        """Import TensorFlow weights and batch-normalization statistics into PyTorch.
+
+        Construct the PyTorch model with the configuration and input statistics
+        used by the checkpoint. Both backends must be installed for conversion.
+        """
+        if self.backend != 'torch':
+            raise ValueError('Use load_model() to restore a TensorFlow model.')
+        from scVAEIT._torch_checkpoint import import_checkpoint
+        import_checkpoint(self, path_to_model)
+
 
     def set_dataset(self, num_repeat=5, batch_size_inference=512):
         batch_size_inference = int(batch_size_inference)
-        num_repeat = 1 if self.data.shape[0] <= batch_size_inference else num_repeat
+        num_repeat = 1 if self.data.shape[0] <= batch_size_inference else int(num_repeat)
             
-        if not hasattr(self, 'dataset_full') or batch_size_inference != self.batch_size_inference:
+        dataset_key = (batch_size_inference, num_repeat)
+        if getattr(self, '_inference_dataset_key', None) != dataset_key:
             id_samples = np.arange(self.data.shape[0])
-            self.dataset_full = tf.data.Dataset.from_tensor_slices((
-                    self.data, self.batches, self.id_dataset, tf.constant(id_samples)
-                )).shuffle(
-                    buffer_size = len(id_samples), seed=0,
-                    reshuffle_each_iteration=True
-                ).repeat(num_repeat).batch(batch_size_inference).prefetch(tf.data.experimental.AUTOTUNE)
+            if self.backend == 'torch':
+                indices = self._tensor(id_samples, indices=True)
+                tensors = (self.data, self.batches, self.id_dataset, indices)
+                self.dataset_full = self._torch.Dataset(tensors, indices, batch_size_inference, num_repeat, shuffle=True)
+            else:
+                tf = self._tf
+                self.dataset_full = tf.data.Dataset.from_tensor_slices((
+                        self.data, self.batches, self.id_dataset, tf.constant(id_samples)
+                    )).shuffle(
+                        buffer_size=len(id_samples), seed=0, reshuffle_each_iteration=True
+                    ).repeat(num_repeat).batch(batch_size_inference).prefetch(tf.data.experimental.AUTOTUNE)
             self.batch_size_inference = batch_size_inference
+            self._inference_dataset_key = dataset_key
 
             
     def get_latent_z(self, masks=None, zero_out=True, num_repeat=5, batch_size_inference=512, training=True):
@@ -487,6 +550,10 @@ class VAEIT():
             \([N,d]\) The latent means.
         ''' 
         self.set_dataset(num_repeat, batch_size_inference)
+        if self.backend == 'torch':
+            masks = self.masks if masks is None else self._tensor(masks)
+            return self._torch.infer(self.vae, self.dataset_full, masks, self.full_masks, self.data.shape[0],
+                                     reconstruct=False, zero_out=zero_out, training=training)
         return self.vae.get_z(self.dataset_full, self.data.shape[0], self.full_masks, masks, zero_out, training)
 
 
@@ -520,9 +587,15 @@ class VAEIT():
         Returns
         -------
         denoised_data : np.array
-            The denoised data with shape \([N, d]\) where \(N\) is the number of cells and \(d\) is the number of features.
+            The denoised data with shape (cells, features), or (cells, samples,
+            features) when ``return_mean=False``.
         '''
         self.set_dataset(num_repeat, batch_size_inference)
+        if self.backend == 'torch':
+            masks = self.masks if masks is None else self._tensor(masks)
+            return self._torch.infer(self.vae, self.dataset_full, masks, self.full_masks, self.data.shape[0],
+                                     reconstruct=True, zero_out=zero_out, training=training,
+                                     return_mean=return_mean, L=int(L))
         return self.vae.get_recon(self.dataset_full, self.data.shape[0], self.full_masks, masks, zero_out, return_mean, int(L), training)
     
         
@@ -542,7 +615,7 @@ class VAEIT():
         **kwargs :
             Additional keyword arguments to be passed to the scanpy neighbors function.
         '''
-        self.z = self.get_latent_z(masks, zero_out, batch_size_inference)
+        self.z = self.get_latent_z(masks, zero_out, batch_size_inference=batch_size_inference)
         self.adata = sc.AnnData(self.z)
         sc.pp.neighbors(self.adata, **kwargs)
 

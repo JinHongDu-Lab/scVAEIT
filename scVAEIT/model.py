@@ -148,7 +148,7 @@ class VariationalAutoEncoder(tf.keras.Model):
         embed = self.embed_layer(_masks, training=training)
         z_mean, z_log_var, z, x_embed = self.encoder(_x, bool_mask_in, embed, batches, L=L, training=training)
         if not self.config.skip_conn:
-            x_embed = tf.zeros_like(x_embed)
+            x_embed = tf.zeros((tf.shape(x)[0], sum(self.config.dim_block_dec)), dtype=x.dtype)
         log_probs = tf.reduce_mean(
             self.decoder(x, embed, bool_mask_out, batches, z, x_embed, training=training), axis=0)
         return z_mean, z_log_var, log_probs
@@ -172,7 +172,7 @@ class VariationalAutoEncoder(tf.keras.Model):
         if not reconstruct:
             return z_mean
         if not self.config.skip_conn:
-            x_embed = tf.zeros_like(x_embed)
+            x_embed = tf.zeros((tf.shape(x)[0], sum(self.config.dim_block_dec)), dtype=x.dtype)
         return self.decoder(x, embed, tf.ones_like(visible), batches, z, x_embed,
                             training=training, return_prob=False)
 
@@ -223,19 +223,21 @@ class VariationalAutoEncoder(tf.keras.Model):
         x_hat : np.array
             The reconstruction.
         '''
-        if masks is None: masks = self.masks
+        if masks is None and not full_masks:
+            masks = self.masks
 
         # Pre-allocate arrays for final results
-        x_hat = np.zeros((n_obs, self.config.dim_input_arr.sum()))
-        counts = np.zeros((n_obs, 1))
+        width = self.config.dim_input_arr.sum()
+        x_hat = np.zeros((n_obs, width) if return_mean else (n_obs, L, width))
+        counts = np.zeros((n_obs,) + (1,) * (x_hat.ndim - 1))
         predict = self._get_prediction_function(dataset_test, reconstruct=True)
         zero_out = tf.constant(bool(zero_out))
         L = tf.constant(L, dtype=tf.int32)
         training = tf.constant(bool(training))
 
         for x, b, m, _idx in dataset_test:
-            if not full_masks:
-                m = tf.gather(masks, m)
+            if masks is not None:
+                m = tf.gather(masks, _idx if full_masks else m)
             _x_hat = predict(x, b, m == 0., zero_out, L, training)
             if return_mean: _x_hat = tf.reduce_mean(_x_hat, axis=1)
             
@@ -277,7 +279,8 @@ class VariationalAutoEncoder(tf.keras.Model):
         z_mean : np.array
             The latent mean.
         '''
-        if masks is None: masks = self.masks
+        if masks is None and not full_masks:
+            masks = self.masks
 
         # Pre-allocate arrays for final results
         z_mean = np.zeros((n_obs, self.config.dim_latent))
@@ -288,7 +291,8 @@ class VariationalAutoEncoder(tf.keras.Model):
         training = tf.constant(bool(training))
 
         for x, b, m, _idx in dataset_test:
-            if not full_masks: m = tf.gather(masks, m)
+            if masks is not None:
+                m = tf.gather(masks, _idx if full_masks else m)
             _z_mean = predict(x, b, m == 0., zero_out, L, training)
             
             # Aggregate directly into pre-allocated array

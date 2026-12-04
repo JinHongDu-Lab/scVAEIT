@@ -1,24 +1,8 @@
-import os
-import random
 import numpy as np
 import tensorflow as tf
 import tensorflow_probability as tfp
 
-
-
-def reset_random_seeds(seed):
-    os.environ['PYTHONHASHSEED']=str(seed)
-    tf.random.set_seed(seed)
-    np.random.seed(seed)
-    random.seed(seed)
-
-
-def check_arr_type(arr, dtype):    
-    if np.isscalar(arr):
-        arr = np.array([arr], dtype=dtype)
-    else:
-        arr = np.array(arr, dtype=dtype)
-    return arr
+from scVAEIT._common import Early_Stopping, check_arr_type, reset_random_seeds
 
 
 class MaskGenerator(object):
@@ -122,42 +106,3 @@ class ModalMaskGenerator(object):
         mask = tf.where(missing_mask==-1., -1., mask)
 
         return mask
-
-    
-class Early_Stopping():
-    '''
-    The early-stopping monitor.
-    '''
-    def __init__(self, warmup=0, patience=10, tolerance=1e-3, 
-            relative=False, is_minimize=True):
-        self.warmup = warmup
-        self.patience = patience
-        self.tolerance = tolerance
-        self.is_minimize = is_minimize
-        self.relative = relative
-
-        self.step = 0
-        self.best_step = 0
-        self.best_metric = np.inf
-
-        if not self.is_minimize:
-            self.factor = -1.0
-        else:
-            self.factor = 1.0
-
-    def __call__(self, metric):
-        self.step += 1
-        
-        if self.step < self.warmup:
-            return False
-        elif (self.best_metric==np.inf) or \
-                (self.relative and (self.best_metric-metric)/self.best_metric > self.tolerance) or \
-                ((not self.relative) and self.factor*metric<self.factor*self.best_metric-self.tolerance):
-            self.best_metric = metric
-            self.best_step = self.step
-            return False
-        elif self.step - self.best_step>self.patience:
-            print('Best Epoch: %d. Best Metric: %f.'%(self.best_step, self.best_metric))
-            return True
-        else:
-            return False    

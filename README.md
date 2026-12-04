@@ -40,22 +40,37 @@ The large preprocessed dataset that contains DOGMA-seq, CITE-seq, and ASAP-seq d
 
 ## Dependencies
 
-The package can be installed via PyPI:
+Choose a backend when installing from PyPI.
 
-```cmd
-pip install scVAEIT
+```bash
+pip install 'scVAEIT[tensorflow]'
+# PyTorch alternative
+pip install 'scVAEIT[torch]'
 ```
 
-Alternatively, the dependencies can be installed via the following commands:
+When both are installed, `VAEIT(..., backend="torch")` selects PyTorch for a
+model. Set `SCVAEIT_BACKEND=torch` before starting Python, R, or Jupyter to
+select PyTorch for the session. The default is TensorFlow when installed and
+PyTorch otherwise. PyTorch uses CUDA when available and CPU otherwise. Use
+`device="cpu"` to select CPU explicitly.
+When selecting a backend per model, pass it to `reset_random_seeds` as well.
 
-```cmd
-mamba create --name tf python=3.9 -y
-conda activate tf
-mamba install -c conda-forge "tensorflow>=2.12, <2.16" "tensorflow-probability>=0.12, <0.24" pandas jupyter -y
-mamba install -c conda-forge "scanpy>=1.9.2" "pynndescent<0.7" matplotlib scikit-learn -y
+### Convert TensorFlow checkpoints
+
+In an environment with both backends, construct the PyTorch model with the
+configuration and preprocessing used for the original checkpoint. Import its
+weights and normalization statistics, then save a native PyTorch checkpoint.
+
+```python
+model = VAEIT(config, data, masks, backend="torch")
+model.load_tensorflow_checkpoint("result/tensorflow/checkpoint")
+model.save_model("result/torch/checkpoint")
 ```
 
-If you are using `conda`, simply replace `mamba` above with `conda`.
+Pass the same dataset IDs, covariates, and conditions if the original model
+used them. Conversion transfers the inference state. Start a new optimizer
+when training from converted weights. The historical paper demo includes a
+separate archived TensorFlow model and checkpoint.
 
 ### Local Python and R development
 
@@ -74,6 +89,7 @@ Rscript -e 'reticulate::py_config()'
 
 Start Jupyter from the activated environment. Select the scVAEIT kernel for
 the notebook's language and run the notebook from its own directory.
+For PyTorch, use `environment-torch.yml` and activate `scvaeit-torch`.
 
 ### Tests
 

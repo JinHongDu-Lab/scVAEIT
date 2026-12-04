@@ -21,8 +21,6 @@ dependencies = [
     "pandas",
     "jupyter",
     "numpy",
-    "tensorflow >= 2.12, < 2.16",
-    "tensorflow-probability >= 0.12, < 0.24",
     "scanpy >= 1.9.2",
     # Scanpy 1.11 expects a CSR matrix from the nearest-neighbor transformer.
     "pynndescent < 0.7",
@@ -46,6 +44,10 @@ classifiers = [
     # Add more classifiers as needed
 
 ]
+
+[project.optional-dependencies]
+tensorflow = ["tensorflow >= 2.12, < 2.16", "tensorflow-probability >= 0.12, < 0.24"]
+torch = ["torch >= 2.2"]
 
 [tool.hatch.version]
 path = "scVAEIT/__about__.py"

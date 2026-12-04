@@ -1,9 +1,9 @@
 import io
+import importlib.util
 import logging
 import unittest
 
 import numpy as np
-import tensorflow as tf
 
 from scVAEIT import VAEIT, reset_random_seeds
 
@@ -15,12 +15,15 @@ def make_model():
     data[masks == -1] = 0
     config = dict(dimensions=[8], dim_latent=2, dim_block_embed=3,
                   dim_block_enc=[6], dim_block_dec=[6], skip_conn=True)
-    return VAEIT(config, data, masks)
+    return VAEIT(config, data, masks, backend='tensorflow')
 
 
+@unittest.skipUnless(importlib.util.find_spec('tensorflow'), 'requires TensorFlow')
 class TestDenoising(unittest.TestCase):
     def setUp(self):
-        reset_random_seeds(17)
+        import tensorflow as tf
+
+        reset_random_seeds(17, 'tensorflow')
         self.log = io.StringIO()
         handler = logging.StreamHandler(self.log)
         logger = tf.get_logger()

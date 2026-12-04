@@ -1,7 +1,7 @@
 __all__ = ['VAEIT', 'reset_random_seeds']
 
 from scVAEIT.VAEIT import VAEIT
-from scVAEIT.utils import reset_random_seeds
+from scVAEIT._common import reset_random_seeds
 from scVAEIT.__about__ import __version__
 
 __author__ = "Jin-Hong Du"
