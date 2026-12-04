@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux
+            runner: ubuntu-24.04
+          - platform: macOS
+            runner: macos-15
+    env:
+      CUDA_VISIBLE_DEVICES: "-1"
+      MPLBACKEND: Agg
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        id: python
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            .github/workflows/ci.yml
+
+      - name: Build source distribution and wheel
+        run: |
+          python -m pip install build
+          python -m build --outdir "$RUNNER_TEMP/scvaeit-dist"
+
+      - name: Install wheel and TensorFlow
+        id: install
+        run: |
+          python -m pip install "$RUNNER_TEMP"/scvaeit-dist/*.whl \
+            'tensorflow==2.15.0' 'tensorflow-probability==0.23.0'
+          python -m pip check
+
+      - uses: r-lib/actions/setup-r@v2
+        if: runner.os == 'Linux'
+        with:
+          use-public-rspm: true
+
+      - name: Install reticulate
+        if: runner.os == 'Linux'
+        run: Rscript -e 'install.packages("reticulate"); stopifnot(requireNamespace("reticulate", quietly = TRUE))'
+
+      - name: Run R wrapper smoke test against the installed wheel
+        if: runner.os == 'Linux'
+        working-directory: ${{ runner.temp }}
+        env:
+          RETICULATE_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          Rscript "$GITHUB_WORKSPACE/tests/smoke_reticulate.R" \
+            "$GITHUB_WORKSPACE/docs/source/tutorial/R/R_wrapper.R"
+
+      - name: Run Python tests against the installed wheel
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          python - <<'PY'
+          import platform
+          import sys
+
+          import scVAEIT
+          import tensorflow as tf
+          import tensorflow_probability as tfp
+
+          print(f"Python {sys.version.split()[0]} on {platform.system()} {platform.machine()}")
+          print(f"TensorFlow {tf.__version__}, TensorFlow Probability {tfp.__version__}")
+          print(f"TensorFlow devices: {tf.config.list_logical_devices()}")
+          print(f"scVAEIT {scVAEIT.__version__} from {scVAEIT.__file__}")
+          PY
+          python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -v

@@ -75,6 +75,20 @@ Rscript -e 'reticulate::py_config()'
 Start Jupyter from the activated environment. Select the scVAEIT kernel for
 the notebook's language and run the notebook from its own directory.
 
+### Tests
+
+From the repository root, run these checks in the activated `scvaeit-tf` environment.
+
+```bash
+python -m unittest discover -s tests -v
+RETICULATE_PYTHON="$(command -v python)" Rscript tests/smoke_reticulate.R \
+  docs/source/tutorial/R/R_wrapper.R
+```
+
+GitHub Actions runs the TensorFlow checks on Linux and macOS for pull requests
+and pushes to `main`. CI builds the source distribution and wheel, runs the
+Python tests against the installed wheel, and checks the R wrapper on Linux.
+
 The code is only tested on Linux and MacOS. If you are using Windows, installing the dependencies `pip` instead of `conda` is more convenient.
 
 
