@@ -38,22 +38,84 @@ The large preprocessed dataset that contains DOGMA-seq, CITE-seq, and ASAP-seq d
 
 
 
-## Dependencies
+## Installation
 
-Choose a backend when installing from PyPI.
+scVAEIT 2.0.0 offers TensorFlow and PyTorch as optional dependencies.
+Once 2.0.0 is on PyPI, choose the extra for your backend.
+
+**TensorFlow**
 
 ```bash
-pip install 'scVAEIT[tensorflow]'
-# PyTorch alternative
-pip install 'scVAEIT[torch]'
+python -m pip install 'scVAEIT[tensorflow]>=2.0.0'
 ```
 
-When both are installed, `VAEIT(..., backend="torch")` selects PyTorch for a
-model. Set `SCVAEIT_BACKEND=torch` before starting Python, R, or Jupyter to
-select PyTorch for the session. The default is TensorFlow when installed and
-PyTorch otherwise. PyTorch uses CUDA when available and CPU otherwise. Use
-`device="cpu"` to select CPU explicitly.
-When selecting a backend per model, pass it to `reset_random_seeds` as well.
+**PyTorch**
+
+```bash
+python -m pip install 'scVAEIT[torch]>=2.0.0'
+```
+
+Use `[tensorflow,torch]` to install both in the same environment. A bare
+scVAEIT 2.0.0 install assumes you already have a compatible backend.
+If you used `pip install scVAEIT` with 1.x and want to keep using TensorFlow,
+choose the `tensorflow` extra when upgrading.
+
+The TensorFlow extra requires TensorFlow 2.15.x and TensorFlow Probability
+0.23.0.
+
+### Install from a checkout
+
+Before 2.0.0 is published, run the corresponding command from the root of a
+checkout containing the 2.0.0 code.
+
+| Backend | Command |
+| --- | --- |
+| TensorFlow | `python -m pip install '.[tensorflow]'` |
+| PyTorch | `python -m pip install '.[torch]'` |
+
+### NVIDIA GPU on Linux
+
+Start in a Python 3.11 environment on a machine with an NVIDIA driver that
+supports the CUDA version used by your backend.
+
+**TensorFlow**
+
+Install TensorFlow 2.15.1 with its CUDA 12.2 user-space libraries.
+The scVAEIT extra installs the matching TensorFlow Probability 0.23.0.
+This combination was tested on an NVIDIA H800.
+
+```bash
+python -m pip install 'scVAEIT[tensorflow]>=2.0.0' 'tensorflow[and-cuda]==2.15.1'
+python -c 'import tensorflow as tf; gpus = tf.config.list_physical_devices("GPU"); print(gpus); assert gpus'
+```
+
+**PyTorch**
+
+Install a [PyTorch CUDA build](https://pytorch.org/get-started/locally/) whose
+CUDA version your driver supports, then install the scVAEIT extra. The H800
+notebook runs used PyTorch 2.5.1 with CUDA 12.1.
+
+```bash
+python -m pip install 'torch==2.5.1' --index-url https://download.pytorch.org/whl/cu121
+python -m pip install 'scVAEIT[torch]>=2.0.0'
+python -c 'import torch; assert torch.cuda.is_available(); print(torch.cuda.get_device_name())'
+```
+
+From a 2.0.0 checkout, use `'.[tensorflow]'` or `'.[torch]'` in place of the
+named scVAEIT requirement in these commands.
+
+### Select a backend
+
+TensorFlow is the default when installed. Otherwise, scVAEIT uses PyTorch.
+Set `SCVAEIT_BACKEND=torch` or `SCVAEIT_BACKEND=tensorflow` in the shell before
+starting Python, R, or Jupyter to select the backend for that session.
+
+In Python, pass `backend="torch"` or `backend="tensorflow"` to
+`VAEIT(config, data, masks, ...)` and use the same value in
+`reset_random_seeds()`. An explicit backend takes precedence over
+`SCVAEIT_BACKEND`. The R wrapper accepts the same `backend` argument in
+`vae()` and uses it for seeding. With PyTorch, scVAEIT uses CUDA when
+available and CPU otherwise. Pass `device="cpu"` to run on the CPU explicitly.
 
 ### Convert TensorFlow checkpoints
 
@@ -74,13 +136,29 @@ separate archived TensorFlow model and checkpoint.
 
 ### Local Python and R development
 
-From the repository root, create and activate the development environment.
-This installs the checkout in editable mode and includes both notebook kernels.
-Use a Conda environment location without spaces so R can start.
+From the repository root, create and activate the environment for your
+backend. Each environment installs the checkout in editable mode and includes
+Python and R notebook support. Use a Conda environment location without
+spaces so R can start.
+
+**TensorFlow**
 
 ```bash
 conda env create --file environment.yml
 conda activate scvaeit-tf
+```
+
+**PyTorch**
+
+```bash
+conda env create --file environment-torch.yml
+conda activate scvaeit-torch
+```
+
+In the activated environment, point `reticulate` to its Python interpreter
+and register the notebook kernels.
+
+```bash
 export RETICULATE_PYTHON="$CONDA_PREFIX/bin/python"
 python -m ipykernel install --sys-prefix --name scvaeit-python --display-name "Python (scVAEIT)"
 Rscript -e 'IRkernel::installspec(sys_prefix = TRUE, name = "scvaeit-r", displayname = "R (scVAEIT)")'
@@ -89,7 +167,6 @@ Rscript -e 'reticulate::py_config()'
 
 Start Jupyter from the activated environment. Select the scVAEIT kernel for
 the notebook's language and run the notebook from its own directory.
-For PyTorch, use `environment-torch.yml` and activate `scvaeit-torch`.
 
 ### Tests
 
@@ -101,9 +178,10 @@ RETICULATE_PYTHON="$(command -v python)" Rscript tests/smoke_reticulate.R \
   docs/source/tutorial/R/R_wrapper.R
 ```
 
-GitHub Actions runs the TensorFlow checks on Linux and macOS for pull requests
-and pushes to `main`. CI builds the source distribution and wheel, runs the
-Python tests against the installed wheel, and checks the R wrapper on Linux.
+The PyTorch and backend parity tests also require the `torch` extra. GitHub
+Actions runs the full Python suite on Linux and macOS for pull requests and
+pushes to `main`. CI builds the source distribution and wheel, tests the
+installed wheel with both backends, and checks the R wrapper on Linux.
 
 The code is only tested on Linux and MacOS. If you are using Windows, installing the dependencies `pip` instead of `conda` is more convenient.
 

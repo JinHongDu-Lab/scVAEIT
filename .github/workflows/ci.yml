@@ -24,8 +24,10 @@ jobs:
         include:
           - platform: Linux
             runner: ubuntu-24.04
+            torch-index: https://download.pytorch.org/whl/cpu
           - platform: macOS
             runner: macos-15
+            torch-index: https://pypi.org/simple
     env:
       CUDA_VISIBLE_DEVICES: "-1"
       MPLBACKEND: Agg
@@ -49,9 +51,12 @@ jobs:
           python -m pip install build
           python -m build --outdir "$RUNNER_TEMP/scvaeit-dist"
 
-      - name: Install wheel and TensorFlow
+      - name: Install wheel and backends
         id: install
+        env:
+          TORCH_INDEX: ${{ matrix.torch-index }}
         run: |
+          python -m pip install --index-url "$TORCH_INDEX" 'torch==2.15.0'
           python -m pip install "$RUNNER_TEMP"/scvaeit-dist/*.whl \
             'tensorflow==2.15.0' 'tensorflow-probability==0.23.0'
           python -m pip check
@@ -85,10 +90,12 @@ jobs:
           import scVAEIT
           import tensorflow as tf
           import tensorflow_probability as tfp
+          import torch
 
           print(f"Python {sys.version.split()[0]} on {platform.system()} {platform.machine()}")
           print(f"TensorFlow {tf.__version__}, TensorFlow Probability {tfp.__version__}")
           print(f"TensorFlow devices: {tf.config.list_logical_devices()}")
+          print(f"PyTorch {torch.__version__}, CUDA available: {torch.cuda.is_available()}")
           print(f"scVAEIT {scVAEIT.__version__} from {scVAEIT.__file__}")
           PY
           python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -v
