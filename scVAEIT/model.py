@@ -161,8 +161,36 @@ class VariationalAutoEncoder(tf.keras.Model):
             (mu_1 - mu_0)**2 / tf.exp(tf.clip_by_value(log_var_1, -6., 6.)) - 1.
              + log_var_1 - log_var_0)
         return tf.reduce_mean(tf.reduce_sum(kl, axis=-1))
-    
-    
+
+    @tf.function
+    def _predict_batch(self, x, batches, observed, zero_out, L, training, reconstruct):
+        visible = tf.logical_or(observed, tf.logical_not(zero_out))
+        # Reconstruction retains the original missingness in the embedding.
+        embed_mask = observed if reconstruct else visible
+        embed = self.embed_layer(tf.cast(tf.logical_not(embed_mask), x.dtype), training=training)
+        z_mean, _, z, x_embed = self.encoder(x, visible, embed, batches, L=L, training=training)
+        if not reconstruct:
+            return z_mean
+        if not self.config.skip_conn:
+            x_embed = tf.zeros_like(x_embed)
+        return self.decoder(x, embed, tf.ones_like(visible), batches, z, x_embed,
+                            training=training, return_prob=False)
+
+    def _get_prediction_function(self, dataset, reconstruct):
+        x, batches, _, _ = dataset.element_spec
+        x_shape = (None, x.shape[-1])
+        # The number of cells in a batch and the Monte Carlo sample count can
+        # change across calls. Feature and covariate widths stay fixed.
+        return self._predict_batch.get_concrete_function(
+            tf.TensorSpec(x_shape, x.dtype),
+            tf.TensorSpec((None, batches.shape[-1]), batches.dtype),
+            tf.TensorSpec(x_shape, tf.bool),
+            tf.TensorSpec([], tf.bool),
+            tf.TensorSpec([], tf.int32),
+            tf.TensorSpec([], tf.bool),
+            reconstruct=reconstruct,
+        )
+
     def get_recon(self, dataset_test, n_obs, full_masks, masks=None, zero_out=True, 
                   return_mean=True, L=50, training=True):
         '''
@@ -200,17 +228,15 @@ class VariationalAutoEncoder(tf.keras.Model):
         # Pre-allocate arrays for final results
         x_hat = np.zeros((n_obs, self.config.dim_input_arr.sum()))
         counts = np.zeros((n_obs, 1))
-        
+        predict = self._get_prediction_function(dataset_test, reconstruct=True)
+        zero_out = tf.constant(bool(zero_out))
+        L = tf.constant(L, dtype=tf.int32)
+        training = tf.constant(bool(training))
+
         for x, b, m, _idx in dataset_test:
             if not full_masks:
                 m = tf.gather(masks, m)
-            _m = tf.where(m==0., 0., 1.)
-            embed = self.embed_layer(_m, training=training)
-            if not zero_out: _m *= 0.
-            _, _, z, x_embed = self.encoder(x, _m==0, embed, b, L=L, training=training)
-            if not self.config.skip_conn: x_embed = tf.zeros_like(x_embed)
-            _x_hat = self.decoder(x, embed, tf.ones_like(m, dtype=tf.bool), 
-            b, z, x_embed, training=training, return_prob=False)
+            _x_hat = predict(x, b, m == 0., zero_out, L, training)
             if return_mean: _x_hat = tf.reduce_mean(_x_hat, axis=1)
             
             # Aggregate using vector indexing
@@ -256,13 +282,14 @@ class VariationalAutoEncoder(tf.keras.Model):
         # Pre-allocate arrays for final results
         z_mean = np.zeros((n_obs, self.config.dim_latent))
         counts = np.zeros((n_obs, 1))
-        
+        predict = self._get_prediction_function(dataset_test, reconstruct=False)
+        zero_out = tf.constant(bool(zero_out))
+        L = tf.constant(1, dtype=tf.int32)
+        training = tf.constant(bool(training))
+
         for x, b, m, _idx in dataset_test:
             if not full_masks: m = tf.gather(masks, m)
-            m = tf.where(m==0., 0., 1.)
-            if not zero_out: m *= 0.
-            embed = self.embed_layer(m, training=training)
-            _z_mean, _, _, _ = self.encoder(x, m==0, embed, b, L=1, training=training)
+            _z_mean = predict(x, b, m == 0., zero_out, L, training)
             
             # Aggregate directly into pre-allocated array
             _z_mean_np = _z_mean.numpy()

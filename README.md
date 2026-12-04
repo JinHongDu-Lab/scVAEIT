@@ -52,10 +52,28 @@ Alternatively, the dependencies can be installed via the following commands:
 mamba create --name tf python=3.9 -y
 conda activate tf
 mamba install -c conda-forge "tensorflow>=2.12, <2.16" "tensorflow-probability>=0.12, <0.24" pandas jupyter -y
-mamba install -c conda-forge "scanpy>=1.9.2" matplotlib scikit-learn -y
+mamba install -c conda-forge "scanpy>=1.9.2" "pynndescent<0.7" matplotlib scikit-learn -y
 ```
 
 If you are using `conda`, simply replace `mamba` above with `conda`.
+
+### Local Python and R development
+
+From the repository root, create and activate the development environment.
+This installs the checkout in editable mode and includes both notebook kernels.
+Use a Conda environment location without spaces so R can start.
+
+```bash
+conda env create --file environment.yml
+conda activate scvaeit-tf
+export RETICULATE_PYTHON="$CONDA_PREFIX/bin/python"
+python -m ipykernel install --sys-prefix --name scvaeit-python --display-name "Python (scVAEIT)"
+Rscript -e 'IRkernel::installspec(sys_prefix = TRUE, name = "scvaeit-r", displayname = "R (scVAEIT)")'
+Rscript -e 'reticulate::py_config()'
+```
+
+Start Jupyter from the activated environment. Select the scVAEIT kernel for
+the notebook's language and run the notebook from its own directory.
 
 The code is only tested on Linux and MacOS. If you are using Windows, installing the dependencies `pip` instead of `conda` is more convenient.
 
