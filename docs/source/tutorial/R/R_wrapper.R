@@ -19,6 +19,8 @@ scVAEIT <- import("scVAEIT")
 #' @param num_epoch The number of training epochs.
 #' @param return_mean whether return the mean imputed matrix or the multiple imputed matrices.
 #' @param seed The random seed.
+#' @param backend The backend name, or NULL to use the session default.
+#' @param device The PyTorch device, or NULL for automatic selection.
 vae <- function(
     # data
   data, masks, batches_cate, batches_cont, conditions=NULL,
@@ -30,7 +32,8 @@ vae <- function(
   # hyperparameters for training
   save_every_epoch=NULL,
   beta_kl=1., beta_unobs=0.5, beta_reverse=0.2, beta_modal=NULL, p_feat=0.5, p_modal=NULL, seed=0,
-  model_dir='r_checkpoint/', verbose=TRUE, return_mean=TRUE, L=100L){
+  model_dir='r_checkpoint/', verbose=TRUE, return_mean=TRUE, L=100L,
+  backend=NULL, device=NULL){
   
   data <- as.matrix(data)
 
@@ -65,10 +68,11 @@ vae <- function(
     
     'skip_conn'=skip_conn
   )
-  scVAEIT$reset_random_seeds(as.integer(seed))
+  scVAEIT$reset_random_seeds(as.integer(seed), backend=backend)
   
   cat('Initializing model...\n')
-  model <- scVAEIT$VAEIT(config, data, masks, NULL, batches_cate, batches_cont, conditions)
+  model <- scVAEIT$VAEIT(config, data, masks, NULL, batches_cate, batches_cont, conditions,
+                        backend=backend, device=device)
   
   cat('Training model...\n')
   model$train(

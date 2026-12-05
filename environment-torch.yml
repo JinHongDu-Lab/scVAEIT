@@ -1,0 +1,12 @@
+name: scvaeit-torch
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.11
+  - pip
+  - r-base
+  - r-reticulate
+  - r-irkernel
+  - pip:
+      - "-e .[torch]"
